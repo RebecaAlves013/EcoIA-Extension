@@ -156,7 +156,7 @@ if (tipo === "IA") {
                 tentarRegistrarEnvio("submit do formulário do ChatGPT", campo);
             }
         }, true);
-    }
+    } else {
         // Seletores genéricos para campos e botões de envio das demais IAs.
         // As interfaces podem variar; os eventos são combinados com a janela
         // anti-duplicação para evitar contar submit + click como dois envios.
