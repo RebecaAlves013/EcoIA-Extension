@@ -53,22 +53,49 @@ console.log("Serviço:", servico);
 if (tipo === "IA") {
     let ultimoRegistro = 0;
 
+    // O ChatGPT altera frequentemente os atributos do compositor.
+    const seletoresCampoChatGPT = [
+        '#prompt-textarea', '#mobile-composer-prompt',
+        'textarea[data-testid*="prompt"]',
+        '[contenteditable="true"][data-testid*="prompt"]',
+        '[contenteditable="true"][role="textbox"]',
+        '[data-testid*="composer"] [contenteditable="true"]',
+        'form textarea', 'form [contenteditable="true"]',
+        'textarea', '[contenteditable="true"]'
+    ].join(', ');
+
+    function campoTemTexto(campo) {
+        if (!campo) return false;
+        const texto = campo.value ?? campo.innerText ?? campo.textContent ?? "";
+        return String(texto).trim().length > 0;
+    }
+
+    function obterCampoChatGPT(alvo = null) {
+        if (alvo instanceof Element) {
+            const editor = alvo.closest(
+                '#prompt-textarea, #mobile-composer-prompt, textarea, ' +
+                '[contenteditable="true"], [role="textbox"]'
+            );
+            if (editor && campoTemTexto(editor)) return editor;
+        }
+
+        return Array.from(document.querySelectorAll(seletoresCampoChatGPT)).find(campo =>
+            !campo.disabled && !campo.readOnly &&
+            (!campo.getClientRects || campo.getClientRects().length > 0) &&
+            campoTemTexto(campo)
+        ) || null;
+    }
+
     function registrarInteracao(origem) {
         const agora = Date.now();
-
-        // Evita contar duas vezes o mesmo envio
-        if (agora - ultimoRegistro < 1200) {
+        // Enter, clique e submit podem representar o mesmo envio.
+        if (agora - ultimoRegistro < 700) {
             console.log("Possível duplicação ignorada.");
             return;
         }
-
         ultimoRegistro = agora;
-
         console.log("Tentando registrar envio:", origem);
 
-        // Um contexto de extensão pode ser invalidado após atualização.
-        // Capturamos falhas síncronas e erros assíncronos para não gerar
-        // exceções não tratadas no console da página.
         try {
             chrome.runtime.sendMessage({
                 type: "AI_INTERACTION",
@@ -76,90 +103,58 @@ if (tipo === "IA") {
                 timestamp: new Date().toISOString()
             }, () => {
                 if (chrome.runtime.lastError) {
-                    console.warn(
-                        "Não foi possível registrar a interação. " +
-                        "O contexto da extensão pode ter sido invalidado:",
-                        chrome.runtime.lastError.message
-                    );
+                    console.warn("Não foi possível registrar a interação:", chrome.runtime.lastError.message);
                     return;
                 }
-
                 console.log("Interação enviada ao background.");
             });
         } catch (erro) {
-            console.warn(
-                "Falha ao comunicar com a extensão. " +
-                "A interação não foi registrada; atualize a página somente " +
-                "se a extensão tiver sido atualizada ou recarregada.",
-                erro?.message || erro
-            );
+            console.warn("Falha ao comunicar com a extensão:", erro?.message || erro);
         }
     }
 
-    function campoTemTexto(campo) {
-        if (!campo) return false;
-
-        const texto = campo.value ?? campo.innerText ?? "";
-        return texto.trim().length > 0;
+    function tentarRegistrarEnvio(origem, alvo = null) {
+        const campo = obterCampoChatGPT(alvo);
+        if (!campo || !campoTemTexto(campo)) {
+            console.log("Envio ignorado: campo vazio ou não localizado.");
+            return;
+        }
+        registrarInteracao(origem);
     }
 
-    function obterCampoChatGPT() {
-    return document.querySelector(
-        '#prompt-textarea, ' +
-        '#mobile-composer-prompt, ' +
-        'textarea[data-testid*="prompt"], ' +
-        '[contenteditable="true"][data-testid*="prompt"], ' +
-        '[contenteditable="true"][aria-label="Pergunte ao ChatGPT"], ' +
-        'textarea[aria-label="Chat com o ChatGPT"], ' +
-        'textarea[placeholder*="Pergunte ao ChatGPT"], ' +
-        '[contenteditable="true"].ProseMirror'
-    );
-}
-
     if (servico === "ChatGPT") {
-        // Detecta Enter no campo de mensagem
-        document.addEventListener("keydown", (event) => {
-            if (event.key !== "Enter" || event.shiftKey) {
-                return;
-            }
-
-            const campo = obterCampoChatGPT();
-
-            if (!campo || !campo.contains(event.target) &&
-                campo !== event.target) {
-                return;
-            }
-
-            if (!campoTemTexto(campo)) {
-                return;
-            }
-
-            registrarInteracao("Enter no campo do ChatGPT");
+        document.addEventListener("keydown", event => {
+            if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+            const alvo = event.target;
+            if (!(alvo instanceof Element)) return;
+            const campo = alvo.closest(
+                '#prompt-textarea, #mobile-composer-prompt, textarea, ' +
+                '[contenteditable="true"], [role="textbox"]'
+            );
+            if (campo) tentarRegistrarEnvio("Enter no campo do ChatGPT", campo);
         }, true);
 
-        // Detecta clique no botão de envio
-        document.addEventListener("click", (event) => {
+        document.addEventListener("click", event => {
             const alvo = event.target;
-
             if (!(alvo instanceof Element)) return;
-
             const botao = alvo.closest(
-                'button[data-testid="send-button"], ' +
-                'button[aria-label="Send prompt"], ' +
-                'button[aria-label="Enviar prompt"], ' +
-                'button[aria-label="Enviar"]'
+                'button[data-testid*="send" i], ' +
+                'button[aria-label*="send" i], button[aria-label*="enviar" i], ' +
+                'button[title*="send" i], button[title*="enviar" i], ' +
+                'form button[type="submit"], button[data-testid*="submit" i]'
             );
+            if (botao) tentarRegistrarEnvio("clique no botão de envio do ChatGPT", botao);
+        }, true);
 
-            if (!botao) return;
-
-            const campo = obterCampoChatGPT();
-
-            if (!campoTemTexto(campo)) {
-                console.log("Botão clicado sem texto no campo.");
-                return;
+        document.addEventListener("submit", event => {
+            const formulario = event.target;
+            if (!(formulario instanceof HTMLFormElement)) return;
+            const campo = formulario.querySelector(
+                '#prompt-textarea, textarea, [contenteditable="true"], [role="textbox"]'
+            );
+            if (campoTemTexto(campo)) {
+                tentarRegistrarEnvio("submit do formulário do ChatGPT", campo);
             }
-
-            registrarInteracao("clique no botão do ChatGPT");
         }, true);
     } else {
         // Seletores genéricos para campos e botões de envio das demais IAs.

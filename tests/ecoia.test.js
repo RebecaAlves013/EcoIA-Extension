@@ -309,14 +309,30 @@ test("content script detecta envio simulado no ChatGPT e evita clique duplicado"
   });
 
   assert.equal(typeof handlers.click, "function");
+  assert.equal(typeof handlers.keydown, "function");
+
+  // Clique e Enter no mesmo envio não podem gerar dois registros.
   handlers.click({ target: botao });
   handlers.click({ target: botao });
+  handlers.keydown({
+    key: "Enter",
+    shiftKey: false,
+    isComposing: false,
+    target: campo
+  });
   assert.equal(sentMessages.length, 1);
+
   assert.equal(sentMessages[0].type, "AI_INTERACTION");
   assert.equal(sentMessages[0].service, "ChatGPT");
 
+  // Um novo envio por Enter, após a janela anti-duplicação, deve ser contado.
   now += 1500;
-  handlers.click({ target: botao });
+  handlers.keydown({
+    key: "Enter",
+    shiftKey: false,
+    isComposing: false,
+    target: campo
+  });
   assert.equal(sentMessages.length, 2);
 });
 
